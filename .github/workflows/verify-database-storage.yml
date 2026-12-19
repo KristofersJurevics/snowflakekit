@@ -1,0 +1,56 @@
+name: Verify database storage guide
+
+on:
+  push:
+    branches: [verify/database-storage]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: docs-verification
+          MYSQL_DATABASE: docs_example
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping --silent"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: d2fd1c1a58470c75fea1827e841718d818635d3f
+          persist-credentials: false
+      - run: |
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = d2fd1c1a58470c75fea1827e841718d818635d3f
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          python-version: "3.13"
+          enable-cache: false
+      - run: make install && make test && make lint
+      - name: Run the documented MySQL query
+        env:
+          MYSQL_PWD: docs-verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' > /tmp/snowflake-example.sql
+          import re
+          from pathlib import Path
+          guide = Path("docs/database-storage.md").read_text()
+          postgres, mysql = re.findall(r"```sql\n(.*?)```", guide, re.S)
+          print("CREATE TABLE events (id BIGINT UNSIGNED PRIMARY KEY);")
+          print("INSERT INTO events VALUES (517815303929861);")
+          print(mysql)
+          PY
+          result="$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names docs_example < /tmp/snowflake-example.sql)"
+          printf '%s\n' "$result"
+          test "$result" = $'517815303929861\t2024-08-12 07:11:42.820'
